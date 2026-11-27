@@ -2,7 +2,7 @@ from pybricks.tools import wait, run_task, multitask
 from urandom import randint, seed
 
 # Importación de módulos propios organizados
-from GyroMovement import hub, left_motor, right_motor, avance, retrocede, retrocede_hasta_pared, avance_hasta_pared, giro, giro_pivot, giro_arco, reset_heading_seguro, avance_preciso, agarrar_derecha,agarrar_izquierda
+from GyroMovement import hub, left_motor, right_motor, avance, retrocede, retrocede_hasta_pared, avance_hasta_pared, giro, giro_pivot, giro_arco, giro_corto, reset_heading_seguro, avance_preciso
 from Line_sensors import diagnostico_espectral_mbc, seguir_linea_distancia, seguir_linea_hasta_interseccion, avance_hasta_linea, seguir_linea_contando_lineas, Registro, retroceder_hasta_linea, retrocede_hasta_linea
 from Actuators import (
     motorElevador, motorgarra,
@@ -10,7 +10,7 @@ from Actuators import (
     bajar_cuadro, subir_cuadro, cerrar_paletas, abrir_paletas,
     abrir_garra, cerrar_garra, cerrar_garra_poquito, abrir_garra_poquito,
     motor_dc_por_grados, motor_dc_por_segundos, bajar_cuadro_poquito,motor_dc_hasta_tope,bajar_elevador_grados,
-    estado_inicial_actuadores, CUADRO_ARRIBA
+    estado_inicial_actuadores, CUADRO_ARRIBA,GRADOS_ELEVADOR_POQUITO
 )
 from Extras import boton, advertencia_bateria, medir_trayectos_manual, medir_heading_correction
 from GyroMovement import HEADING_CORRECTION
@@ -41,7 +41,8 @@ color_mayoria = None         # Color del lado mayoría (lo calcula reservar_mayo
 OFFSET_SEGUIDOR = 6           # Calibrar: offset del borde (izquierda = -5, derecha = +5)
 VEL_MOVIMIENTO = 500          # Calibrar: velocidad (mm/s) siguiendo la línea vertical (antes 450; revisar con Ruta_prueba_seguidor que cuente todas las líneas)
 VEL_APROX_MOVIMIENTO = 300    # Calibrar: velocidad (mm/s) desde la penúltima línea hasta la línea objetivo
-VEL_FINAL_MOVIMIENTO = 200    # Calibrar: velocidad (mm/s) en los últimos mm antes de la línea objetivo (más lento = la detecta en un punto más exacto = montajes más iguales)
+VEL_COMER_GIRANDO = 300       # Calibrar: velocidad MÁXIMA (mm/s) del seguir línea cuando se está comiendo girando (ese avance se come los bloques)
+VEL_FINAL_MOVIMIENTO = 200   # Calibrar: velocidad (mm/s) en los últimos mm antes de la línea objetivo (más lento = la detecta en un punto más exacto = montajes más iguales)
 DISTANCIA_MONTAJE = 85        # Calibrar: mm que avanza después de la línea cuando tiene que pasarse al otro lado (si es mucho, luego no encuentra la línea al seguirla)
 MONTAJE_SIN_CAMBIO = 18       # Calibrar: mm que avanza después de la línea cuando NO tiene que pasarse de lado
 # Cambiar de lado en la MISMA línea = la diferencia entre los dos montajes (pasa de una fila a la otra)
@@ -93,12 +94,36 @@ async def retroceso_a_linea(distancia, extra=0, rampa_inicio=True):
         await retrocede(-90, extra - AVANCE_DESDE_LINEA, max_dc=DC_RETROCESO_RECOLECCION, accel_mm=30, decel_mm=30)   # Calibrar
     else:
         await avance_preciso(AVANCE_DESDE_LINEA, vel_mm_s=VEL_AVANCE_DESDE_LINEA)
+# Agresividad de comer (menos golpes y patinaje = el gyro sufre menos)
+DC_PIVOT_COMER = 60          # Calibrar: potencia máxima de los giro_pivot al comer (antes 100); si no llega o se traba, subir
+DC_ELEVADOR_COMER = 75       # Calibrar: potencia de subir_elevador_todo al comer (antes 100); si no llega arriba, subir
+
+async def agarrar_izquierda():
+    from Line_sensors import retrocede_hasta_linea   # aquí y no arriba: evita el import circular
+    await giro (-108)
+    await multitask (abrir_garra(),motor_dc_por_grados(motorElevador, 115, 100))
+    await giro(-90)
+    await subir_elevador_todo()
+    await avance (-90,90,40,freno=True)
+    await multitask (avance (-90,65,40),bajar_elevador())
+    await retrocede_hasta_linea(-90, max_dc=DC_RETROCESO_LINEA, min_sensores_linea=MIN_SENSORES_RETROCESO)
+    await avance_preciso(AVANCE_DESDE_LINEA, vel_mm_s=VEL_AVANCE_DESDE_LINEA)
+async def agarrar_derecha():
+    from Line_sensors import retrocede_hasta_linea   # aquí y no arriba: evita el import circular
+    await giro (-72)
+    await multitask (abrir_garra(),motor_dc_por_grados(motorElevador, 115, 100))
+    await giro(-90)
+    await subir_elevador_todo()
+    await avance (-90,90,40,freno=True)
+    await multitask (avance (-90,65,40),bajar_elevador())
+    await retrocede_hasta_linea(-90, max_dc=DC_RETROCESO_LINEA, min_sensores_linea=MIN_SENSORES_RETROCESO)
+    await avance_preciso(AVANCE_DESDE_LINEA, vel_mm_s=VEL_AVANCE_DESDE_LINEA)
 
 # =============================================================================
 # LLEVAR A MOSAICO IZQUIERDA (antes: descarga con llevadas == 2)
 # =============================================================================
 DESCARGA_AVANCE = 220         # Calibrar: del carril hasta la zona de descarga (mirando a 90); el mosaico sigue la línea DESCARGA_AVANCE + 100
-DESCARGA_UN_BLOQUE = 45       # Calibrar: mm hacia adentro (al centro, entre la línea 2 y la 3) antes de girar a 90
+DESCARGA_UN_BLOQUE = 50       # Calibrar: mm hacia adentro (al centro, entre la línea 2 y la 3) antes de girar a 90
 VEL_REFERENCIA_DESCARGA = 100 # Calibrar: mm/s al retroceder buscando la línea (más lento = detecta en un punto más exacto)
 VEL_AJUSTE_DESCARGA = 350     # Calibrar (antes 250, antes 150; avance_preciso es igual de exacto más rápido): mm/s del avance fijo después de detectar la línea
 DISTANCIA_SENSOR_EJE = 50     # Calibrar: mm del sensor de línea al eje de las ruedas (el robot gira sobre el eje)
@@ -126,7 +151,7 @@ ROJO_AVANCE_50 = 130          # Calibrar: mm de avance a 56° hasta que la garra
 # =============================================================================
 # CÁMARA
 # =============================================================================
-INTENTOS_CAMARA = 3                      # Calibrar: lecturas antes de usar el plan B (cada una espera hasta 3 s)
+INTENTOS_CAMARA = 3                      # Calibrar: lecturas antes de usar el plan B (cada una espera hasta TIEMPO_CAMARA_MS; solo la 1ª borra)
 LECTURA_DEFECTO_IZQ = [1, 1, 2, 5, 3, 4] # Calibrar: lectura de respaldo si la cámara no lee nada
 LECTURA_DEFECTO_DER = [1, 1, 2, 3, 4, 3] # Calibrar: lectura de respaldo si la cámara no lee nada
 
@@ -137,7 +162,8 @@ async def lectura_camara():
     - No se leyó nada -> usa LECTURA_DEFECTO_IZQ / LECTURA_DEFECTO_DER."""
     global izquierda, derecha, lado_rojo
     for intento in range(INTENTOS_CAMARA):
-        izquierda, derecha, lado_rojo, color_mas, veces, empate = await leer_camara()
+        # Solo el primer intento borra: los siguientes siguen juntando casillas sobre lo ya leído
+        izquierda, derecha, lado_rojo, color_mas, veces, empate = await leer_camara(borrar=(intento == 0))
         # Imprime SIEMPRE lo que leyó la cámara (también si la lectura vino incompleta)
         print("Cámara intento", intento + 1, "-> Izquierda:", izquierda, "| Derecha:", derecha,
               "| lado_rojo:", lado_rojo, "| más repetido:", color_mas, "x", veces, "| empate:", empate)
@@ -194,10 +220,12 @@ async def logica_de_recoleccion(sigue_agarrar=False, fila=None):
     if fila is None:
         colores[lectura[i]] -= 1 #Resta uno a la cantidad de bloques del color objetivo
 
-async def logica_de_movimiento(objetivo, lado_posicion_objetivo, distancia_montaje=None, montaje_extra=0):
+async def logica_de_movimiento(objetivo, lado_posicion_objetivo, distancia_montaje=None, montaje_extra=0, bajar_elevador_al_llegar=False):
     # distancia_montaje=None: usa DISTANCIA_MONTAJE / MONTAJE_SIN_CAMBIO según el lado.
     # Si se da un valor, se monta exactamente esa distancia.
     # montaje_extra: mm que se SUMAN al montaje (ej. descarga con llevadas == 2).
+    # bajar_elevador_al_llegar=True: al llegar siguiendo la línea baja el elevador todo ANTES de
+    #   cualquier giro (se usa después de acomodar_despues_de_comer, que lo deja arriba).
     global heading_objetivo, lado_posicion_actual, posicion_actual
     # CASO ESPECIAL: 4 por la DERECHA (lado_posicion_objetivo == 0). No se llega siguiendo la línea:
     # va a 4 por la izquierda, gira a 180, retrocede hasta la pared, resetea el heading a 180,
@@ -205,7 +233,9 @@ async def logica_de_movimiento(objetivo, lado_posicion_objetivo, distancia_monta
     ya_en_4_derecha = (objetivo == 0 and posicion_actual == 4 and lado_posicion_actual == 1)
     if posicion_actual + objetivo == 4 and lado_posicion_objetivo == 0 and not ya_en_4_derecha:
         if not (objetivo == 0 and lado_posicion_actual == 0):   # si ya está en 4 izquierda, no se mueve
-            await logica_de_movimiento(objetivo, 1)             # 4 por la izquierda (1 != 0 = izquierda)
+            await logica_de_movimiento(objetivo, 1, bajar_elevador_al_llegar=bajar_elevador_al_llegar)   # 4 por la izquierda (1 != 0 = izquierda); baja antes del giro a 179
+        elif bajar_elevador_al_llegar:
+            await bajar_elevador()
         await cerrar_garra_poquito()
         await giro(179)
         await retrocede_hasta_pared(-179, 50)                    # Calibrar dc
@@ -238,13 +268,17 @@ async def logica_de_movimiento(objetivo, lado_posicion_objetivo, distancia_monta
             # Una sola línea: va despacio y el montaje se queda corto -> se compensa
             distancia_montaje += EXTRA_MONTAJE_UNA_LINEA
         lado_seguidor = "izquierda" if heading_objetivo == 0 else "derecha"
+        # Comiendo girando (bajar_elevador_al_llegar): este avance es el que se come los bloques -> más lento
+        vel_max = VEL_COMER_GIRANDO if bajar_elevador_al_llegar else VEL_MOVIMIENTO
         await multitask (seguir_linea_contando_lineas(
             lado_seguidor, movimiento, heading_objetivo,
             offset=OFFSET_SEGUIDOR, distancia_ignorar=50,  # Calibrar distancia_ignorar: no cuenta la línea de donde sale
             montarse=True, distancia_montaje=distancia_montaje,  # Calibrar: distancia para pasar la línea y alinearse con los bloques del otro lado
-            vel_crucero_mm_s=VEL_MOVIMIENTO, vel_aproximacion_mm_s=VEL_APROX_MOVIMIENTO,
-            vel_final_mm_s=VEL_FINAL_MOVIMIENTO
+            vel_crucero_mm_s=min(VEL_MOVIMIENTO, vel_max), vel_aproximacion_mm_s=min(VEL_APROX_MOVIMIENTO, vel_max),
+            vel_final_mm_s=min(VEL_FINAL_MOVIMIENTO, vel_max)
         ), abrir_garra())
+        if bajar_elevador_al_llegar:
+            await bajar_elevador()   # ya llegó: baja el elevador todo antes de cualquier giro
 
         if lado_posicion_objetivo==0:
             lado_posicion_actual = 1
@@ -318,26 +352,43 @@ async def logica_de_comer():
         await cerrar_garra_poquito()
         await giro(-90)
         await retrocede(-90, RETROCESO_AGARRE, max_dc=DC_RETROCESO_RECOLECCION, accel_mm=80)  # el mismo retroceso extra que en logica_de_recoleccion
-    else:
-        await multitask(avance(-90,60,DC_COMER,decel_mm=DECEL_COMER),abrir_garra())   # Calibrar potencia (antes 55, antes 40)
-        await cerrar_garra_poquito()
-        await retrocede(-90,60,DC_COMER,decel_mm=DECEL_COMER)                         # Calibrar potencia (antes 55, antes 40)
+    # else:
+    #     await multitask(avance(-90,60,DC_COMER,decel_mm=DECEL_COMER),abrir_garra())   # Calibrar potencia (antes 55, antes 40)
+    #     await cerrar_garra_poquito()
+    #     await retrocede(-90,60,DC_COMER,decel_mm=DECEL_COMER)                         # Calibrar potencia (antes 55, antes 40)
     if llevadas == 0:
         await agarrar_izquierda()
     elif llevadas == 1:
         await agarrar_derecha()
 
-async def agarrar_rojo():
+GIRO_DESPUES_DE_COMER = 18   # Calibrar: grados de desvío del giro de comer_girando (izquierda = -, derecha = +)
+
+async def comer_girando(agarre, objetivo):
+    """MANERA NUEVA DE COMER (en lugar de agarrar_izquierda / agarrar_derecha): se usa cuando el
+    siguiente bloque es de OTRO color (otra línea, objetivo != 0).
+    El 2º bloque se recogió SIN el retroceso extra: el robot está sobre la línea mirando a -90.
+    Gira hacia el rumbo del seguir línea con un desvío (agarre "izquierda" -> -, "derecha" -> +),
+    abre la garra subiendo el elevador un poco, gira al rumbo y sube el elevador todo.
+    Después se llama logica_de_movimiento con bajar_elevador_al_llegar=True
+    (baja el elevador todo al llegar, antes de cualquier giro)."""
+    heading_movimiento = 0 if objetivo > 0 else 180   # el mismo rumbo que usa logica_de_movimiento
+    desvio = -GIRO_DESPUES_DE_COMER if agarre == "izquierda" else GIRO_DESPUES_DE_COMER
+    await giro(heading_movimiento + desvio)
+    await multitask (abrir_garra(),motor_dc_por_grados(motorElevador, 115, 100))
+    await giro(heading_movimiento)
+    await subir_elevador_todo()
+
+async def agarrar_rojo(bajar_elevador_al_llegar=False):
     global posicion_actual, lado_posicion_actual
     objetivo = 4 - posicion_actual
     lado_posicion_objetivo = 3 #Va a la posicion 4 y lado izquierdo porque 3 != 0
-    await logica_de_movimiento(objetivo, lado_posicion_objetivo)
+    await logica_de_movimiento(objetivo, lado_posicion_objetivo, bajar_elevador_al_llegar=bajar_elevador_al_llegar)
     await cerrar_garra_poquito()
     # Ya está sobre la línea vertical (llegó siguiéndola): gira directo hacia el rojo
     await giro(56)
     await multitask (abrir_garra(), avance(56, ROJO_AVANCE_50, max_dc=70, decel_mm=DECEL_ROJO)) #Calibrar para que el robot avance hasta agarrar el rojo
     await cerrar_garra_poquito()
-    await retrocede(56, ROJO_AVANCE_50, decel_mm=DECEL_ROJO) #Calibrar para que el robot retroceda lo mismo que avanzó para agarrar el rojo
+    await retrocede(56, ROJO_AVANCE_50-10, decel_mm=DECEL_ROJO) #Calibrar para que el robot retroceda lo mismo que avanzó para agarrar el rojo
     posicion_actual = 4 #El robot está en la posición 4 y lado izquierdo
     lado_posicion_actual = 0 #El robot está en la posición 4 y lado izquierdo
     # Si después toca comer, logica_de_comer baja a la 3 y gira a -90 (no se come en la 4)
@@ -386,21 +437,68 @@ async def re_referenciar_lado(lado_posicion_objetivo):
     heading_objetivo = heading_ref
     lado_posicion_actual = 1 if lado_posicion_objetivo == 0 else 0
 
+def validar_lectura(idx):
+    """Si lectura[idx] es inválida (0 = casilla no leída, o fuera de 1-5) o su color ya no tiene
+    bloques, la cambia por el color MENOS agarrado (bloques en las primeras filas = más seguro).
+    Sin esto, colores[0] da KeyError y un valor > 5 iría a agarrar_rojo.
+    Devuelve False si no quedan bloques de ningún color."""
+    invalido = lectura[idx] not in (1, 2, 3, 4, 5)
+    if invalido or (lectura[idx] < 5 and colores[lectura[idx]] == 0):
+        reemplazo = color_menos_agarrado()
+        if reemplazo is None:
+            return False
+        print("Color", lectura[idx], "inválido" if invalido else "sin bloques", "-> se reemplaza por", reemplazo)
+        lectura[idx] = reemplazo
+    return True
+
+def linea_de(color):
+    """Línea donde se agarra ese color (el rojo se agarra desde la línea 4)."""
+    return 4 if color == 5 else color
+
+MIN_LUGARES_COMER_GIRANDO = 2   # Calibrar: lugares que debe recorrer para comer girando (1 lugar = de un lado de la línea al otro)
+
+def lugar(linea, lado):
+    """Lugar a lo largo de la línea vertical: cada línea tiene 2 (lado 0 = izquierda/abajo,
+    lado 1 = derecha/arriba). Ej.: 3 derecha = 7, 4 izquierda = 8 -> están a 1 lugar."""
+    return 2 * linea + lado
+
+def lugar_final(color):
+    """Lugar donde queda el robot para agarrar ese color (lado según colores, como en resolver_lecturas).
+    El rojo se agarra desde 4 por la izquierda."""
+    if color == 5:
+        return lugar(4, 0)
+    return lugar(color, 1 if colores[color] % 2 == 0 else 0)   # lado_posicion_objetivo 0 -> lado_posicion_actual 1
+
+def comer_girando_sirve(idx):
+    """True si el bloque que sigue a lectura[idx] queda a MIN_LUGARES_COMER_GIRANDO lugares o más
+    (-> comer_girando). Con menos (ej. 3 derecha -> 4 izquierda) no alcanza la distancia para comer.
+    Se decide ANTES de recoger el 2º bloque (cambia su retroceso). Aplica desde ya el mismo
+    reemplazo que hará resolver_lecturas al siguiente, con el bloque actual ya descontado,
+    así la decisión coincide exactamente con lo que pasará después."""
+    if idx + 1 >= len(lectura):
+        return False   # no hay siguiente: manera antigua
+    actual = lugar_final(lectura[idx])
+    descontar = lectura[idx] < 5
+    if descontar:
+        colores[lectura[idx]] -= 1
+    hay = validar_lectura(idx + 1)
+    siguiente = lugar_final(lectura[idx + 1]) if hay else actual
+    if descontar:
+        colores[lectura[idx]] += 1
+    return hay and abs(siguiente - actual) >= MIN_LUGARES_COMER_GIRANDO
+
 async def   resolver_lecturas():
     global i, llevadas
     contador = 0
-    recien_comio = False   # True justo después de logica_de_comer (el robot puede quedar corrido)
+    recien_comio = False   # True justo después de logica_de_comer (manera antigua: el robot puede quedar corrido)
+    comio_girando = None   # "izquierda" / "derecha": el par se come con comer_girando antes de moverse al siguiente
     for i in range(len(lectura)): #Recorre la lista de lecturas
-        # Valor inválido de la cámara (0 = casilla no leída, o cualquier cosa fuera de 1-5): se trata
-        # igual que un color sin bloques. Sin esto, colores[0] da KeyError y un valor > 5 iría a agarrar_rojo.
-        invalido = lectura[i] not in (1, 2, 3, 4, 5)
-        if invalido or (lectura[i] < 5 and colores[lectura[i]] == 0): #Si el color objetivo ya no tiene bloques (o es inválido), lo cambia por el color MENOS agarrado (bloques en las primeras filas = más seguro)
-            reemplazo = color_menos_agarrado()
-            if reemplazo is None:
-                print("No quedan bloques de ningún color")
-                break
-            print("Color", lectura[i], "inválido" if invalido else "sin bloques", "-> se reemplaza por", reemplazo)
-            lectura[i] = reemplazo
+        if not validar_lectura(i):
+            print("No quedan bloques de ningún color")
+            break
+        # 2º bloque del par y todavía se come (llevadas < 2): ¿manera nueva (siguiente a 2 lugares o más) o antigua?
+        segundo_del_par = contador == 1 and llevadas < 2
+        come_girando = segundo_del_par and comer_girando_sirve(i)
 
         if lectura[i] <5: # Si la lectura no es roja
 
@@ -415,34 +513,59 @@ async def   resolver_lecturas():
                 # con la línea de color (sirve para el mismo lado y para cambiar de lado)
                 await re_referenciar_lado(lado_posicion_objetivo)
             else:
-                await logica_de_movimiento(objetivo, lado_posicion_objetivo)
+                if comio_girando and objetivo != 0:
+                    await comer_girando(comio_girando, objetivo)
+                await logica_de_movimiento(objetivo, lado_posicion_objetivo, bajar_elevador_al_llegar=bool(comio_girando))
              # Espera a que el robot esté en la posición correcta y el botón sea presionado para continuar
 
             """
             LOGICA PARA AVANZAR Y RECOGER EL BLOQUE
             """
-            # Sigue agarrar si es el 2do bloque del par (contador == 1) y todavía se come (llevadas < 2)
-            await logica_de_recoleccion(sigue_agarrar=(contador == 1 and llevadas < 2))
+            # Retroceso extra solo si después se come a la manera antigua (agarrar_izquierda/derecha).
+            # Con comer_girando el robot queda sobre la línea.
+            await logica_de_recoleccion(sigue_agarrar=(segundo_del_par and not come_girando))
         else:
             """
             Logica para cuando la lectura es roja
             """
-            await agarrar_rojo()
+            if comio_girando and 4 - posicion_actual != 0:   # agarrar_rojo va a la línea 4
+                await comer_girando(comio_girando, 4 - posicion_actual)
+            await agarrar_rojo(bajar_elevador_al_llegar=bool(comio_girando))
 
         recien_comio = False
+        comio_girando = None
         contador += 1
         if contador > 1:
             """
             LOGICA PARA COMER: cada 2 bloques se los come (sin ir a descargar).
+            - Siguiente bloque de OTRO color: comer_girando (al empezar la siguiente vuelta, ya sabiendo hacia dónde va).
+            - Siguiente del MISMO color (o no hay siguiente): logica_de_comer (agarrar_izquierda/derecha), como antes.
             Con llevadas == 2 (tercer par) termina la lógica: esos 2 quedan en la garra
             y en la ruta se llama llevar_a_mosaico_izquierda().
             """
             if llevadas >= 2:
                 break
-            await logica_de_comer()
+            agarre = "izquierda" if llevadas == 0 else "derecha"   # el mismo criterio que logica_de_comer
+            if come_girando:
+                comio_girando = agarre
+            elif linea_de(lectura[i]) == 4:
+                # 2º bloque en la línea 4 (blanco o rojo) y el siguiente cerca o no hay siguiente:
+                # en vez de bajar a la 3 y comer ahí (logica_de_comer), se lo come girando
+                # mientras baja a la 3. Llega siguiendo la línea: no queda corrido, no hace falta re_referenciar_lado.
+                # Lado de la 3 para que haya distancia para comer:
+                # desde 4 derecha -> 3 derecha (2 lugares, como antes);
+                # desde 4 izquierda (ej. el rojo) -> 3 izquierda (a 3 derecha sería 1 lugar).
+                if abs(lugar(posicion_actual, lado_posicion_actual) - lugar(3, 1)) >= MIN_LUGARES_COMER_GIRANDO:
+                    lado_3 = 0   # lado_posicion_objetivo 0 = 3 derecha
+                else:
+                    lado_3 = 1   # lado_posicion_objetivo != 0 = 3 izquierda
+                await comer_girando(agarre, -1)
+                await logica_de_movimiento(-1, lado_3, bajar_elevador_al_llegar=True)
+            else:
+                await logica_de_comer()
+                recien_comio = True
             llevadas += 1
             contador = 0
-            recien_comio = True
 
 async def agarrar_mayoria(color_mayoria):
     global posicion_actual, lado_posicion_actual
@@ -472,24 +595,25 @@ async def agarrar_mayoria(color_mayoria):
     await seguir_linea_hasta_interseccion("centro", target_heading=-90, vel_crucero_mm_s=VEL_LINEA_MAYORIA)
     # 4) Baja el elevador, abre la garra, y la cierra poquito mientras sube el elevador
     await bajar_elevador()
-    await abrir_garra(-55)
+    await motor_dc_por_segundos(motorElevador, 300, -60)
+    await abrir_garra(-75)
     await multitask(cerrar_garra_poquito(), subir_elevador_todo())
     # 5) Avanza para comerse los 4 bloques de las 2 primeras filas
     await avance(-90, AVANCE_COMER_MAYORIA, DC_COMER_MAYORIA)
     # 6) Baja el elevador 250° y retrocede 40 mm menos de lo que avanzó
     await bajar_elevador_grados(250)
-    await retrocede(-90, AVANCE_COMER_MAYORIA - 40, DC_COMER_MAYORIA)
+    await retrocede(-90, AVANCE_COMER_MAYORIA - 45, DC_COMER_MAYORIA)
     # --- De aquí en adelante: lo que falta ---
     await multitask(bajar_elevador(),abrir_garra())
     await giro (-90-8)
-    await avance(-90-8,40,40)
+    await avance(-90-8,50,40)
     await cerrar_garra_poquito()
-    await retrocede(-90-8,40,40)
+    await retrocede(-90-8,50,40)
     await giro (-90+8)
     await abrir_garra()
-    await avance(-90+8,40,40)
+    await avance(-90+8,50,40)
     await cerrar_garra_poquito()
-    await retrocede(-90+8,40,40)
+    await retrocede(-90+8,50,40)
     await giro(-90)
     await retrocede_hasta_linea(-90,esperar_blanco=False)
     await retrocede(-90,DISTANCIA_PRIMERA_FILA+PASO_COLUMNA-35,40)
@@ -551,22 +675,24 @@ def reservar_mayoria():
 VEL_DEJAR_BLOQUES = 150        # Calibrar: mm/s de los retrocesos precisos de dejar_bloques (avance_preciso: misma distancia con cualquier batería)
 VEL_DEJAR_BLOQUES_LENTO = 100  # Calibrar: mm/s de los retrocesos muy cortos (10-16 mm) donde antes se usaba potencia 30-40
 
-async def dejar_bloques(heading,retroceso_centro=25,retroceso_lados=78):
+# Meneo de ±4° en dejar_bloques (giro_corto: control de posición, con pocos grados giro() no arrancaba o se pasaba).
+# El meneo no necesita llegar exacto (sin correcciones); la vuelta a heading sí es precisa.
+VEL_MENEO = 200       # Calibrar: °/s del meneo (más = más rápido y con más fuerza)
+ACEL_MENEO = 1500     # Calibrar: °/s² del meneo (más = arranque y frenado más bruscos)
+
+async def dejar_bloques(heading,retroceso_centro=22.5,retroceso_lados=78):
     #agarrarlos)
-    await multitask (abrir_garra(),seguir_linea_distancia (distancia_mm=140, vel_crucero_mm_s=120))
+    await multitask (abrir_garra(),seguir_linea_distancia (distancia_mm=140, vel_crucero_mm_s=200,vel_minima_mm_s=60,accel_dist_mm=20))
     await avance_preciso(-retroceso_centro, vel_mm_s=VEL_DEJAR_BLOQUES_LENTO)   # antes retrocede(heading,retroceso_centro,40)
     await cerrar_garra_poquito()
     await seguir_linea_distancia (distancia_mm=90, vel_crucero_mm_s=250)
-    await multitask (subir_elevador_todo(), seguir_linea_hasta_interseccion ( vel_crucero_mm_s=120) )#Calibrar para que el robot avance hasta la línea de descarga y se monte sobre ella
-    await wait (100)
-    reset_heading_seguro(heading)
+    await multitask (subir_elevador_todo(), seguir_linea_hasta_interseccion ( vel_crucero_mm_s=200) )#Calibrar para que el robot avance hasta la línea de descarga y se monte sobre ella
     # await giro(heading+5,30)
     # await giro(heading-5,30)
     # await retrocede (heading,23)
     # await giro(heading+7,30)
     # await giro(heading-7,30)
     await avance_preciso(-retroceso_lados, vel_mm_s=VEL_DEJAR_BLOQUES)   # antes retrocede (heading,retroceso_lados,40,30,10,10)
-    await giro(heading)
     # await bajar_elevador()
     # await abrir_garra()
     # await motor_dc_por_segundos(motorElevador,300,-100)
@@ -578,35 +704,33 @@ async def dejar_bloques(heading,retroceso_centro=25,retroceso_lados=78):
     await cerrar_garra()
     await subir_elevador()
     await seguir_linea_hasta_interseccion(vel_crucero_mm_s=250)
-    await avance_hasta_pared(heading,45,tiempo_stall=150)
+    await avance_hasta_pared(heading)
     reset_heading_seguro(heading)
 
     #soltarlos
-    await avance_preciso(-20, vel_mm_s=VEL_DEJAR_BLOQUES_LENTO)   # antes retrocede (heading,10,30,30,10,10)
+    await avance_preciso(-22, vel_mm_s=200)   # antes retrocede (heading,10,30,30,10,10)
     await bajar_elevador()
     await motor_dc_por_grados(motorElevador,57,100)
     await motor_dc_por_grados (motorgarra,50,-70)
     await abrir_garra(-100)
     await motor_dc_por_grados (motorgarra,5,80)
-    await giro (heading+4, min_dc=30)
-    await giro (heading-4, min_dc=30)
-    await giro (heading)
+    await giro_corto(heading+5, vel_giro=VEL_MENEO, aceleracion=ACEL_MENEO, tolerancia=1, correcciones=0)
+    await giro_corto(heading-5, vel_giro=VEL_MENEO, aceleracion=ACEL_MENEO, tolerancia=1, correcciones=0)
+    await giro_corto(heading)
     await avance_preciso(-30, vel_mm_s=VEL_DEJAR_BLOQUES)   # antes retrocede (heading,30,50)
     await motor_dc_hasta_tope (motorgarra,40,1000,60,40,120)
-    await avance_preciso (-13, vel_mm_s=VEL_DEJAR_BLOQUES)   # antes retrocede (heading,11,50)
+    await avance_preciso (-14, vel_mm_s=VEL_DEJAR_BLOQUES)   # antes retrocede (heading,11,50)
     await motor_dc_por_grados (motorgarra,50,-70)
     await abrir_garra(-100)
     await motor_dc_por_grados (motorgarra,5,80)
-    await giro (heading+4, min_dc=30)
-    await giro (heading-4, min_dc=30)
-    await giro (heading)
+    await giro_corto(heading+5, vel_giro=VEL_MENEO, aceleracion=ACEL_MENEO, tolerancia=1, correcciones=0)
+    await giro_corto(heading-5, vel_giro=VEL_MENEO, aceleracion=ACEL_MENEO, tolerancia=1, correcciones=0)
+    await giro_corto(heading)
     await subir_elevador()
 
 # ---------------------------------------------------------
 # RUTAS DE COMPETICIÓN 
 # ---------------------------------------------------------
-
-
 async def Ruta_1_Lectura(): # --> RUTA EN LISTA #Se acomoda de la salida y sigue linea hasta interseccion para llegar a leer, la distancia de montaje debe ser para que quede en el centro de la linea, gire se tire hacia atras y choque con el mosaico. Ahi ya hace la lectura
     global izquierda, derecha, lado_rojo
     # El robot ARRANCA con el elevador y el cuadro ARRIBA: se le avisa a Actuators
@@ -616,7 +740,7 @@ async def Ruta_1_Lectura(): # --> RUTA EN LISTA #Se acomoda de la salida y sigue
     await multitask(giro_pivot(90, pivote_izquierdo=False), subir_cuadro(), cerrar_paletas())
     await avance(90, 200, 80,freno=False)
     await seguir_linea_distancia(distancia_mm=500, vel_crucero_mm_s=700)
-    await seguir_linea_hasta_interseccion("centro", target_heading=90, vel_crucero_mm_s=400, montarse=True, distancia_montaje=57)
+    await seguir_linea_hasta_interseccion("centro", target_heading=90, vel_crucero_mm_s=400, montarse=True, distancia_montaje=50)
     await giro(180)
     await retrocede(180, 150)
     await retrocede_hasta_pared(180, distancia_max=1000, dc=40)
@@ -632,8 +756,8 @@ async def Ruta_1_Lectura(): # --> RUTA EN LISTA #Se acomoda de la salida y sigue
 
 async def Ruta_2_Recoger_y_llevar_cemento():     
     await avance(180, 150, 80)
-    await seguir_linea_hasta_interseccion("centro", vel_crucero_mm_s=400, montarse=True, distancia_montaje=35)
-    await multitask (giro(0),bajar_cuadro(espera=900))
+    await seguir_linea_hasta_interseccion("centro", vel_crucero_mm_s=400, montarse=True, distancia_montaje=20)
+    await multitask (giro(0),bajar_cuadro(espera=800))
     await giro(90)
     await seguir_linea_distancia(distancia_mm=600, vel_crucero_mm_s=500, freno=False)
     await giro(180)
@@ -643,12 +767,11 @@ async def Ruta_2_Recoger_y_llevar_cemento():
     await giro(0)
 
 async def Ruta_3_recoger_herramienrtas(): 
- 
     await retrocede_hasta_pared(0, 40)
     reset_heading_seguro(0)
     await avance(0, 120) 
     await giro_pivot(90)
-    await multitask(bajar_cuadro(), retrocede(90, 775, max_dc= 85))
+    await multitask(bajar_cuadro(), retrocede(90, 750, max_dc= 85))
     await giro(120)
     await retrocede(120, 280)
     await giro(90)
@@ -766,14 +889,6 @@ async def Ruta_blancos():
     await seguir_linea_hasta_interseccion("centro", montarse=True, distancia_montaje=25)
     await avance_hasta_pared(-90, 50)
 
-async def Ruta_9_llevar_segundo_lado():
-    await seguir_linea_distancia(1000)
-    await seguir_linea_hasta_interseccion("centro", 400, montarse=True, distancia_montaje=10)
-    await giro(0)
-    await seguir_linea_distancia(200)
-    await seguir_linea_hasta_interseccion("centro", 400, montarse=True, distancia_montaje=10)
-    await giro(-90)
-    await dejar_bloques(-90) #revisar porque la garra no sube en el momento de montar los bloques de los lados
 
 # ---------------------------------------------------------
 # RUTA DE PRUEBA DE LA LÓGICA (lectura ficticia con rojo)
@@ -912,9 +1027,9 @@ async def Run():
     # await bajar_elevador()
     # await subir_elevador_todo()
     # await bajar_elevador()  
-    # # await Ruta_prueba_logica()       # Lógica con lectura aleatoria desde la línea 0, lado izquierdo
-    # #await llevar_a_mosaico_izquierda()
-    # #await dejar_bloques(90)
+    # await Ruta_prueba_logica()       # Lógica con lectura aleatoria desde la línea 0, lado izquierdo
+    # await llevar_a_mosaico_izquierda()
+    # await dejar_bloques(90)
     # await Ruta_prueba_mayoria()      # Prueba de agarrar_mayoria desde la línea 0, lado izquierdo
     #await Ruta_prueba_seguidor()     # Prueba del seguidor con registro: imprime un resumen al final
     #await medir_trayectos_manual()   # Mide los trayectos y los guarda en la memoria del hub

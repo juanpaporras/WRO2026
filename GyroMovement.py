@@ -439,6 +439,30 @@ async def giro(target_heading, max_dc=100.0, min_dc=22.0, kp=2.0, kd=0.05, toler
     # Sin freno: los motores quedan con la última potencia hasta la siguiente orden
 
 
+async def giro_corto(target_heading, vel_giro=150.0, aceleracion=800.0, tolerancia=0.5, correcciones=1):
+    """Giro CORTO y preciso (pocos grados) con el control de POSICIÓN de Pybricks (drive_base.turn).
+
+    giro() usa potencia dc: con pocos grados de error la salida queda en min_dc y o no arranca o
+    arranca de golpe y se pasa. Aquí el gyro solo MIDE cuánto falta y drive_base.turn hace el giro
+    con su propia rampa (acelera, frena y se mantiene en el objetivo), sin importar lo corto que sea.
+    - vel_giro: °/s de giro del robot. Calibrar (más alto = meneo más rápido y con más fuerza).
+    - aceleracion: °/s² de giro. Calibrar (más alto = arranca y frena más brusco).
+    - tolerancia: grados de error aceptados después del giro.
+    - correcciones: cuántas veces vuelve a medir con el gyro y corrige lo que falte
+      (drive_base.turn usa los encoders, puede quedar corrido por patinaje o por el eje).
+    """
+    ajustes = robot.drive_base.settings()   # guarda los ajustes actuales
+    robot.drive_base.settings(turn_rate=vel_giro, turn_acceleration=aceleracion)
+    try:
+        for _ in range(correcciones + 1):
+            error = ((target_heading - hub.imu.heading() + 180) % 360) - 180
+            if abs(error) <= tolerancia:
+                break
+            await robot.drive_base.turn(error)   # positivo = horario, igual que el heading
+    finally:
+        robot.drive_base.settings(*ajustes)  # restaura los ajustes aunque algo falle
+
+
 async def giro_arco(target_heading, radio_mm, velocidad_mm_s=250.0, adelante=True, vel_minima_mm_s=60.0, zona_frenado=20.0, tolerancia=1.0, tiempo_max=None, freno=True, lado=None):
     # freno=False: no baja la velocidad al final ni frena; al llegar deja las dos ruedas
     #   a la misma velocidad (recto) para encadenar con avance, retrocede o seguir línea sin detenerse.
@@ -620,29 +644,3 @@ async def giro_pivot(target_heading, pivote_izquierdo=True, max_dc=100.0, min_dc
         right_motor.hold()
         await wait(20)   # Calibrar: pausa final (antes 60 ms); el hold ya mantiene la posición
     # Sin freno: la rueda sigue girando con la última potencia hasta la siguiente orden
-
-# Agresividad de comer (menos golpes y patinaje = el gyro sufre menos)
-DC_PIVOT_COMER = 60          # Calibrar: potencia máxima de los giro_pivot al comer (antes 100); si no llega o se traba, subir
-DC_ELEVADOR_COMER = 75       # Calibrar: potencia de subir_elevador_todo al comer (antes 100); si no llega arriba, subir
-
-async def agarrar_izquierda():
-    from Line_sensors import retrocede_hasta_linea   # aquí y no arriba: evita el import circular
-    await giro (-116)
-    await multitask (abrir_garra(),motor_dc_por_grados(motorElevador, 115, 100))
-    await multitask (giro_pivot (-90,True,60), motor_dc_por_grados(motorElevador, GRADOS_ELEVADOR_POQUITO-115, 100))
-    await multitask(subir_elevador_todo(), avance (-90,90,40,freno=True))
-    await multitask (bajar_elevador_grados(60), avance (-90,45,40,freno=False))
-    await multitask (avance (-90,65,40),bajar_elevador())
-    await retrocede_hasta_linea(-90,max_dc=40,min_sensores_linea=5)
-    await avance (-90,68,40)
-
-async def agarrar_derecha():
-    from Line_sensors import retrocede_hasta_linea   # aquí y no arriba: evita el import circular
-    await giro (-64)
-    await multitask (abrir_garra(),motor_dc_por_grados(motorElevador, 115, 100))
-    await multitask (giro_pivot (-90,False,60), motor_dc_por_grados(motorElevador, GRADOS_ELEVADOR_POQUITO-115, 100))
-    await multitask(subir_elevador_todo(), avance (-90,90,40,freno=True))
-    await multitask (bajar_elevador_grados(60), avance (-90,45,40,freno=False))
-    await multitask (avance (-90,65,40),bajar_elevador())
-    await retrocede_hasta_linea(-90,max_dc=40,min_sensores_linea=5)
-    await avance (-90,68,40)
