@@ -22,14 +22,18 @@ hub.imu.settings(angular_velocity_threshold=2.0, acceleration_threshold=250)  # 
 HEADING_CORRECTION = 363.26   # Calibrar: poner el valor que imprime medir_heading_correction
 hub.imu.settings(heading_correction=HEADING_CORRECTION)
 
-async def avance_preciso(distancia_mm, vel_mm_s=150):
+async def avance_preciso(distancia_mm, vel_mm_s=150, aceleracion=None):
     """Avance (o retroceso si distancia_mm < 0) corto y PRECISO con el control de velocidad de
     Pybricks (DriveBase.straight): recorre la misma distancia con cualquier batería o carga.
-    Termina frenado (hold). vel_mm_s: Calibrar."""
+    Termina frenado (hold). vel_mm_s: Calibrar.
+    aceleracion: mm/s² de arranque Y frenado (None = la de Robot_specs, 1800). Más bajo = más suave."""
     if distancia_mm == 0:
         return
     ajustes = robot.drive_base.settings()          # guarda los ajustes actuales
-    robot.drive_base.settings(straight_speed=vel_mm_s)
+    if aceleracion is None:
+        robot.drive_base.settings(straight_speed=vel_mm_s)
+    else:
+        robot.drive_base.settings(straight_speed=vel_mm_s, straight_acceleration=aceleracion)
     await robot.drive_base.straight(distancia_mm)
     robot.drive_base.settings(*ajustes)            # y los restaura
 
@@ -115,7 +119,7 @@ async def avance(target_heading, distancia_mm, max_dc=100.0, min_dc=30.0, accel_
     if freno:
         left_motor.hold()
         right_motor.hold()
-        await wait(80)
+        await wait(20)   # Calibrar: pausa final (antes 80 ms); el hold ya mantiene la posición
     # Sin freno: los motores quedan con la última potencia hasta la siguiente orden
 
 
@@ -191,7 +195,7 @@ async def retrocede(target_heading, distancia_mm, max_dc=100.0, min_dc=30.0, acc
     if freno:
         left_motor.hold()
         right_motor.hold()
-        await wait(80)
+        await wait(20)   # Calibrar: pausa final (antes 80 ms); el hold ya mantiene la posición
     # Sin freno: los motores quedan con la última potencia hasta la siguiente orden
 
 
@@ -536,7 +540,7 @@ async def giro_arco(target_heading, radio_mm, velocidad_mm_s=250.0, adelante=Tru
     if freno:
         left_motor.hold()
         right_motor.hold()
-        await wait(60)
+        await wait(20)   # Calibrar: pausa final (antes 60 ms); el hold ya mantiene la posición
     else:
         # Sin freno: sigue recto a la misma velocidad hasta la siguiente orden
         v_recto = velocidad_mm_s * sentido * MM_S_A_GRADOS_S

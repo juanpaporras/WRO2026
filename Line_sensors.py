@@ -405,7 +405,7 @@ async def avance_hasta_linea(target_heading, distancia_ignorar=0, umbral_negro=U
 
     left_motor.hold()
     right_motor.hold()
-    await wait(60)
+    await wait(20)   # Calibrar: pausa final (antes 60 ms); el hold ya mantiene la posición
 
 
 async def retrocede_hasta_linea(target_heading, distancia_ignorar=0, umbral_negro=UMBRAL_NEGRO, umbral_blanco=UMBRAL_BLANCO, montarse=False, distancia_montaje=50, min_sensores_linea=2, max_dc=60.0, kp=3.5, kd=0.18, esperar_blanco=True, distancia_max=None):
@@ -486,7 +486,7 @@ async def retrocede_hasta_linea(target_heading, distancia_ignorar=0, umbral_negr
 
     left_motor.hold()
     right_motor.hold()
-    await wait(60)
+    await wait(20)   # Calibrar: pausa final (antes 60 ms); el hold ya mantiene la posición
     return encontrada
 
 
@@ -640,7 +640,7 @@ async def retroceder_hasta_linea(target_heading, vel_mm_s=100, umbral=None, dist
     robot.drive_base.stop()
     left_motor.hold()
     right_motor.hold()
-    await wait(50)
+    await wait(20)   # Calibrar: pausa final (antes 50 ms); el hold ya mantiene la posición
     if not encontrada:
         print("retroceder_hasta_linea: no encontro la linea en", distancia_max, "mm")
     return encontrada
@@ -810,4 +810,4 @@ async def seguir_linea_contando_lineas(lado, num_lineas, target_heading, offset=
     robot.drive_base.stop()
     left_motor.hold()
     right_motor.hold()
-    await wait(60)
+    await wait(20)   # Calibrar: pausa final (antes 60 ms); el hold ya mantiene la posición

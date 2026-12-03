@@ -87,14 +87,38 @@ def cuadro_esta_arriba():
 GRADOS_ELEVADOR_POQUITO = 170   # Calibrar: grados que SUBE subir_elevador y que BAJA bajar_elevador_poquito (los dos usan este mismo valor)
 
 async def subir_elevador():
-    await motor_dc_por_grados(motorElevador, GRADOS_ELEVADOR_POQUITO, 100)
+    await subir_elevador_grados(GRADOS_ELEVADOR_POQUITO, 100)
+
+def elevador_grados_actuales():
+    """Grados que el elevador está por encima del tope de abajo.
+    Con referencia (ya se hizo bajar_elevador) usa el ángulo real del motor; sin ella usa lo que se ha ido sumando."""
+    if elevador_referenciado:
+        return max(0, motorElevador.angle())
+    return elevador_grados_subidos
+
+async def subir_elevador_grados(grados, potencia=100):
+    """Sube el elevador SOLO 'grados', recordando lo que sube para que subir_elevador_todo
+    haga después únicamente lo que FALTA. Nunca pasa de ELEVADOR_GRADOS_ARRIBA (no fuerza los engranes)."""
+    global elevador_grados_subidos, elevador_arriba
+    if elevador_arriba:
+        motorElevador.hold()   # ya está arriba: no empuja contra el tope
+        return
+    grados = abs(grados)
+    if ELEVADOR_GRADOS_ARRIBA > 0:
+        grados = min(grados, ELEVADOR_GRADOS_ARRIBA - elevador_grados_actuales())
+    if grados > 0:
+        await motor_dc_por_grados(motorElevador, grados, abs(potencia))
+        elevador_grados_subidos += grados
+    if ELEVADOR_GRADOS_ARRIBA > 0 and elevador_grados_actuales() >= ELEVADOR_GRADOS_ARRIBA:
+        elevador_arriba = True
 
 
 async def bajar_elevador_poquito(potencia=60):
     # Baja POR GRADOS lo mismo que sube subir_elevador (GRADOS_ELEVADOR_POQUITO), no hasta el tope.
     # Calibrar: potencia (bajando ayuda el peso; más baja = más suave, muy baja = no se mueve)
-    global elevador_arriba
+    global elevador_arriba, elevador_grados_subidos
     elevador_arriba = False
+    elevador_grados_subidos = max(0, elevador_grados_subidos - GRADOS_ELEVADOR_POQUITO)
     if cuadro_esta_arriba():
         # Cuadro arriba: lo corre mientras baja el elevador y luego lo devuelve
         angulo_original = cuadro_angulo
@@ -120,6 +144,7 @@ ELEVADOR_ARRANQUE_MS = 150   # Calibrar: ms del inicio en que no revisa el tope 
 
 elevador_referenciado = False   # True después de que bajar_elevador tocó el tope de abajo y puso el ángulo en 0
 elevador_arriba = False         # True si el elevador está COMPLETAMENTE arriba (subir_elevador_todo o estado_inicial_actuadores)
+elevador_grados_subidos = 0     # Grados que lleva subidos desde el tope de abajo (lo usa subir_elevador_todo para subir solo lo que falta)
 
 def estado_inicial_actuadores(elevador_arriba_inicio=True, cuadro_inicio=CUADRO_ARRIBA):
     """Le dice a las funciones cómo ARRANCA el robot (llamar al inicio de la Ruta 1, antes de mover nada).
@@ -127,31 +152,37 @@ def estado_inicial_actuadores(elevador_arriba_inicio=True, cuadro_inicio=CUADRO_
       (no fuerza los engranes contra el tope) y el ángulo queda como si estuviera en ELEVADOR_GRADOS_ARRIBA.
     - cuadro_inicio: ángulo en el que arranca el cuadro (CUADRO_ARRIBA por defecto) -> el elevador sabe
       que debe esquivarlo al bajar."""
-    global elevador_arriba, cuadro_angulo, cuadro_a_devolver
+    global elevador_arriba, cuadro_angulo, cuadro_a_devolver, elevador_grados_subidos
     cuadro_angulo = cuadro_inicio
     cuadro_a_devolver = None
     elevador_arriba = elevador_arriba_inicio
     if elevador_arriba_inicio:
         motorElevador.reset_angle(ELEVADOR_GRADOS_ARRIBA)
+        elevador_grados_subidos = ELEVADOR_GRADOS_ARRIBA
         motorElevador.hold()   # lo sostiene arriba desde el arranque
     else:
         motorElevador.reset_angle(0)
+        elevador_grados_subidos = 0
 
 async def subir_elevador_todo(potencia=100):
     # Al subir NO se mueve el cuadro: moverlo a la vez le quitaba voltaje a la subida
-    global elevador_arriba
+    global elevador_arriba, elevador_grados_subidos
     if elevador_arriba:
         # Ya está arriba: no empuja contra el tope (los engranes barrerían)
         motorElevador.hold()
         return
     elevador_arriba = True
     if not elevador_referenciado or ELEVADOR_GRADOS_ARRIBA <= 0:
-        # Sin referencia (todavía no se ha bajado) o sin calibrar: sube hasta el tope como antes
-        await motor_dc_por_grados (motorElevador,ELEVADOR_GRADOS_ARRIBA-GRADOS_ELEVADOR_POQUITO-ELEVADOR_MARGEN_LENTO,potencia)
+        # Sin referencia (todavía no se ha bajado) o sin calibrar: sube rápido SOLO lo que falta
+        # (descuenta lo que ya subieron subir_elevador / subir_elevador_grados) y termina hasta el tope
+        faltan = ELEVADOR_GRADOS_ARRIBA - ELEVADOR_MARGEN_LENTO - elevador_grados_subidos
+        if faltan > 0:
+            await motor_dc_por_grados(motorElevador, faltan, potencia)
         await motor_dc_hasta_tope(motorElevador, potencia-50, ELEVADOR_TIEMPO_MAX_MS)
         motorElevador.hold()
-        print("entro aca")
+        elevador_grados_subidos = ELEVADOR_GRADOS_ARRIBA
         return
+    # Con referencia el ángulo del motor ya incluye lo que se subió antes: el ciclo solo sube lo que falta
     cronometro = StopWatch()
     cronometro_tope = StopWatch()
     frenado = False
@@ -177,6 +208,7 @@ async def subir_elevador_todo(potencia=100):
             frenado = False
         await wait(5)
     motorElevador.hold()
+    elevador_grados_subidos = ELEVADOR_GRADOS_ARRIBA
     if llego_tope:
         # Llegó al tope antes del ángulo calibrado: avisa para poder bajar ELEVADOR_GRADOS_ARRIBA
         print("subir_elevador_todo: tope en ángulo", motorElevador.angle(), "(ELEVADOR_GRADOS_ARRIBA =", ELEVADOR_GRADOS_ARRIBA, ")")
@@ -197,8 +229,9 @@ async def bajar_elevador_grados(grados, potencia=40):
     avanzar y luego bajar_elevador). Si el cuadro está arriba lo corre a CUADRO_ESQUIVA y lo DEJA
     corrido: bajar_elevador lo devuelve a su lugar cuando el elevador termina de bajar.
     Si el cuadro está abajo (agarrando algo) no se toca."""
-    global cuadro_a_devolver, elevador_arriba
+    global cuadro_a_devolver, elevador_arriba, elevador_grados_subidos
     elevador_arriba = False
+    elevador_grados_subidos = max(0, elevador_grados_subidos - abs(grados))
     if cuadro_esta_arriba():
         angulo_original = cuadro_angulo
         await mover_cuadro(CUADRO_ESQUIVA, 300)
@@ -210,7 +243,7 @@ async def bajar_elevador_grados(grados, potencia=40):
 async def bajar_elevador():
     # Baja hasta que se BLOQUEA contra el tope de abajo (termina apenas llega) y luego sube 10° para no quedar forzando
     # Calibrar: potencia -30 y 1000 ms máximo de seguridad
-    global elevador_referenciado, cuadro_a_devolver, elevador_arriba
+    global elevador_referenciado, cuadro_a_devolver, elevador_arriba, elevador_grados_subidos
     elevador_arriba = False
     angulo_original = None
     if cuadro_a_devolver is not None:
@@ -234,6 +267,7 @@ async def bajar_elevador():
     else:
         await motor_dc_por_grados(motorElevador, 6, 100)
     elevador_referenciado = True
+    elevador_grados_subidos = 6   # los 6° que sube después de tocar el tope
     motorElevador.hold()
 
 async def bajar_cuadro(espera=900):
@@ -246,7 +280,6 @@ async def subir_cuadro(espera=600):
     await mover_cuadro(CUADRO_ARRIBA, espera)
 async def cerrar_paletas():
     await servo(19, 260, 600)  # cerrar paletas
-
 async def abrir_paletas():
     await servo(19, 95,600)  # abrir paletas
 
