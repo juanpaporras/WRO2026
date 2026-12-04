@@ -300,6 +300,7 @@ async def abrir_garra(potencia=-100):
     await motor_dc_hasta_tope(motorgarra, potencia, GARRA_TIEMPO_MAX_MS,
                               vel_tope=GARRA_VEL_TOPE, tiempo_tope_ms=GARRA_TIEMPO_TOPE_MS,
                               arranque_ms=GARRA_ARRANQUE_MS)
+    motorgarra.reset_angle(0)   # 0 = garra ABIERTA en el tope: referencia de cerrar_garra_poquito
     motorgarra.hold()
 
 async def cerrar_garra():
@@ -309,8 +310,15 @@ async def cerrar_garra():
 GARRA_POQUITO_MAX_MS = 600   # Calibrar: si la garra ya está cerrada (ej. con los 6 bloques de mayoría) no llega
                              #   a girar los 45°: corta a este tiempo en vez de quedarse esperando para siempre
 
-async def cerrar_garra_poquito():
-    await motor_dc_por_grados (motorgarra,45,80,GARRA_POQUITO_MAX_MS)
+GARRA_POQUITO_GRADOS = 45   # Calibrar: grados de cerrado MEDIDOS DESDE EL TOPE DE ABIERTA (abrir_garra pone el 0 ahí)
+
+async def cerrar_garra_poquito(grados=GARRA_POQUITO_GRADOS):
+    # Cierra hasta 'grados' desde la garra abierta, sin importar dónde esté: llamarla 2 veces seguidas
+    # deja la garra IGUAL (antes sumaba 45° cada vez y quedaba más cerrada según la ruta).
+    # Si ya está igual o más cerrada (ej. cerrar_garra con la mayoría), no la mueve (nunca abre).
+    falta = grados - motorgarra.angle()
+    if falta > 0:
+        await motor_dc_por_grados (motorgarra,falta,80,GARRA_POQUITO_MAX_MS)
 
 # =============================================================================
 # COMER BLOQUES (logica_de_comer: cada 2 bloques, sin ir a descargar)
