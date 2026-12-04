@@ -13,18 +13,23 @@ motorgarra = Motor(Port.A)
 # FUNCIONES CINEMÁTICAS Y DE CONTROL DE ACCESORIOS
 # =============================================================================
 
-async def motor_dc_por_grados(motor, grados, potencia):
+async def motor_dc_por_grados(motor, grados, potencia, tiempo_max_ms=None):
     # El SENTIDO lo da el signo de la potencia; los grados son siempre la cantidad a girar (se usa abs).
+    # tiempo_max_ms: corta aunque no haya llegado (si el motor está trabado contra un tope, sin esto
+    #   el while no termina nunca y el robot se queda frenado). None = sin límite (como antes).
     grados = abs(grados)
+    cronometro = StopWatch()
+    def sigue():
+        return tiempo_max_ms is None or cronometro.time() < tiempo_max_ms
     if potencia > 0:
         angulo_objetivo = motor.angle() + grados
         motor.dc(potencia)
-        while motor.angle() < angulo_objetivo:
+        while motor.angle() < angulo_objetivo and sigue():
             await wait(10)
     elif potencia < 0:
         angulo_objetivo = motor.angle() - grados
         motor.dc(potencia)
-        while motor.angle() > angulo_objetivo:
+        while motor.angle() > angulo_objetivo and sigue():
             await wait(10)
     motor.hold()
 
@@ -301,8 +306,11 @@ async def cerrar_garra():
     await motor_dc_por_segundos (motorgarra,1000,100)
     motorgarra.hold()
 
+GARRA_POQUITO_MAX_MS = 600   # Calibrar: si la garra ya está cerrada (ej. con los 6 bloques de mayoría) no llega
+                             #   a girar los 45°: corta a este tiempo en vez de quedarse esperando para siempre
+
 async def cerrar_garra_poquito():
-    await motor_dc_por_grados (motorgarra,45,80)
+    await motor_dc_por_grados (motorgarra,45,80,GARRA_POQUITO_MAX_MS)
 
 # =============================================================================
 # COMER BLOQUES (logica_de_comer: cada 2 bloques, sin ir a descargar)
