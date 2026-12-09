@@ -79,7 +79,7 @@ def color_mas_repetido(lista):
 
 def diagnostico_estado(estado):
     """Traduce el byte 'estado' del ESP32 a texto (ver ESP32.py, comando "robot")."""
-    texto = "completa: {} | bloques filtrados: {}".format(estado & 1, (estado >> 2) & 15)
+    texto = "confiable: {} | bloques filtrados: {}".format(estado & 1, (estado >> 2) & 15)
     if estado & 64:
         texto += " | ERROR leyendo la HuskyLens"
     if estado & 128:
@@ -89,7 +89,7 @@ def diagnostico_estado(estado):
 async def prueba_camara(veces=60, cada_ms=500):
     """Prueba SIN la PC conectada al ESP32: poner el robot frente al mosaico y mirar la consola
     de Pybricks. Imprime lo que manda el ESP32 cada 'cada_ms' ms.
-    'completa: 1' = hubo una lectura completa desde que empezó la prueba (se queda en 1)."""
+    'confiable: 1' = la votación ya dio una lectura confiable (se congela hasta el próximo borrado)."""
     await borrar_lectura()
     for _ in range(veces):
         _, _, g, estado = await _llamar(0, 0)
@@ -98,7 +98,7 @@ async def prueba_camara(veces=60, cada_ms=500):
 
 async def borrar_lectura(tiempo_ms=TIEMPO_CONFIRMAR_MS):
     """Le pide al ESP32 que olvide la lectura anterior (pudo tomarse con el robot en movimiento).
-    Desde aquí, la PRIMERA lectura completa queda guardada en el ESP32.
+    Desde aquí el ESP32 empieza a juntar votos de cero.
     Devuelve True si el ESP32 confirmó el borrado."""
     reloj = StopWatch()
     while reloj.time() < tiempo_ms:
@@ -128,42 +128,50 @@ def rellenar_faltantes(g):
             g[k] = color_mas_repetido(mitad)[0]
     return g
 
-TIEMPO_CAMARA_MS = 1000   # Calibrar: tiempo máximo esperando la lectura completa (por intento)
+TIEMPO_LECTURA_MAX_MS = 2500  # Calibrar: tiempo máximo TOTAL de la lectura, borrado incluido (regla: < 5 s)
+TIEMPO_BORRAR_MS = 600        # Calibrar: parte de ese tiempo para que el ESP32 confirme el borrado
 
-async def leer_camara(timeout_ms=TIEMPO_CAMARA_MS, borrar=True):
-    """Espera una lectura completa y devuelve:
-    (izquierda, derecha, lado_rojo, color_mas, veces, empate)
-    color_mas = color más repetido en el lado SIN rojo.
-    borrar=True: primero borra la lectura vieja y usa la primera completa tomada con el robot quieto
-    (llamarla con el robot YA detenido frente al mosaico).
-    borrar=False: sigue juntando casillas sobre lo que ya leyó el ESP32 (para reintentos).
-    Si no hay lectura en timeout_ms (tiempo real), devuelve listas vacías."""
-    if borrar:
-        await borrar_lectura()
+async def leer_camara(timeout_ms=TIEMPO_LECTURA_MAX_MS):
+    """Borra la lectura vieja, espera la lectura CONFIABLE del ESP32 (votación de varios cuadros)
+    y devuelve (izquierda, derecha, lado_rojo, color_mas, veces, empate).
+    color_mas = color más repetido en el lado SIN rojo. Llamarla con el robot YA quieto frente al mosaico.
+    Nunca tarda más de timeout_ms (+ una llamada): si se acaba el tiempo usa lo más votado hasta ese momento.
+    lado_rojo = -1 si no hay exactamente un rojo; listas vacías si no hay lectura."""
     reloj = StopWatch()
+    if not await borrar_lectura(TIEMPO_BORRAR_MS):
+        # Sin borrado confirmado el ESP32 podría tener una lectura vieja (tomada en movimiento):
+        # no se confía en su "confiable", se usa lo que tenga al final del tiempo
+        print("OJO: lectura sin borrado confirmado")
+        borrado = False
+    else:
+        borrado = True
     while True:
         _, _, g, estado = await _llamar(0, 0)      # pin 0 = no mover servo
-        if estado & 1:
+        if borrado and estado & 1:
+            print("Cámara: lectura confiable en", reloj.time(), "ms")
             break
         if reloj.time() >= timeout_ms:
-            # Diagnóstico: lo que mandó el ESP32 aunque la lectura no esté "completa" en este momento
-            print("ESP32 sin lectura completa | grid:", g, "|", diagnostico_estado(estado))
-            # El ESP32 arma la cuadrícula casilla por casilla: los 0 son casillas que nunca se vieron.
-            faltan = g.count(0)
+            # Se acabó el tiempo: lo más votado hasta ahora
+            print("Cámara: sin lectura confiable en", reloj.time(), "ms | grid:", g, "|", diagnostico_estado(estado))
+            faltan = g.count(0)                    # 0 = casilla sin ningún voto
             if faltan > MAX_FALTANTES:
                 return [], [], -1, 0, 0, False   # sin lectura
             if faltan > 0:
                 g = rellenar_faltantes(g)
                 print("Casillas rellenadas:", faltan, "| grid:", g)
             else:
-                print("Se usa la última lectura completa del ESP32")
+                print("Se usa la lectura más votada del ESP32")
             break
-        await wait(50)
+        await wait(30)
 
     fila1, fila2, fila3 = g[0:4], g[4:8], g[8:12]
     izquierda = fila1[0:2] + fila3[0:2] + fila2[0:2]
-    derecha   = fila1[2:4] + fila3[2:4] + fila2[2:4]
+    # Derecha: cada par va invertido (col3 primero, luego col2) para que se agarren en ese orden
+    derecha   = [fila1[3], fila1[2], fila3[3], fila3[2], fila2[3], fila2[2]]
 
+    if g.count(ROJO) != 1:
+        print("Cámara: la lectura tiene", g.count(ROJO), "rojos (debe ser 1)")
+        return izquierda, derecha, -1, 0, 0, False
     if ROJO in izquierda:
         lado_rojo = 0                  # 0 = izquierda
         lado_sin_rojo = derecha

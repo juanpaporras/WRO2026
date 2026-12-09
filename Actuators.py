@@ -70,7 +70,7 @@ async def motor_dc_hasta_tope(motor, potencia, tiempo_max_ms, vel_tope=60, tiemp
 # Al SUBIR el elevador el cuadro no se mueve (moverlo a la vez le quitaba voltaje a la subida).
 # Si el cuadro está ABAJO (agarrando algo) NO se toca, para no soltar lo que lleva.
 # =============================================================================
-CUADRO_ARRIBA = 65        # Calibrar: ángulo de subir_cuadro
+CUADRO_ARRIBA = 50        # Calibrar: ángulo de subir_cuadro
 CUADRO_ABAJO = 237        # Calibrar: ángulo de bajar_cuadro
 CUADRO_POQUITO = 170      # Calibrar: ángulo de bajar_cuadro_poquito
 CUADRO_ESQUIVA = 90       # Calibrar: ángulo al que se corre el cuadro para que pase el elevador
@@ -245,7 +245,7 @@ async def bajar_elevador_grados(grados, potencia=40):
     else:
         await motor_dc_por_grados(motorElevador, grados, -abs(potencia))
 
-async def bajar_elevador():
+async def bajar_elevador(potencia=-50):
     # Baja hasta que se BLOQUEA contra el tope de abajo (termina apenas llega) y luego sube 10° para no quedar forzando
     # Calibrar: potencia -30 y 1000 ms máximo de seguridad
     global elevador_referenciado, cuadro_a_devolver, elevador_arriba, elevador_grados_subidos
@@ -255,15 +255,15 @@ async def bajar_elevador():
         # bajar_elevador_grados ya dejó el cuadro corrido: solo baja y al final lo devuelve
         angulo_original = cuadro_a_devolver
         cuadro_a_devolver = None
-        await motor_dc_hasta_tope(motorElevador, -40, 1000)
+        await motor_dc_hasta_tope(motorElevador, potencia, 1000)
     elif cuadro_esta_arriba():
         # Cuadro arriba: lo corre mientras baja el elevador y luego lo devuelve
         angulo_original = cuadro_angulo
         await mover_cuadro(CUADRO_ESQUIVA, 250)
-        await motor_dc_hasta_tope(motorElevador, -40, 1000)
+        await motor_dc_hasta_tope(motorElevador, potencia, 1000)
     else:
         # Cuadro abajo agarrando algo: NO se toca
-        await motor_dc_hasta_tope(motorElevador, -40, 1000)
+        await motor_dc_hasta_tope(motorElevador, potencia, 1000)
     # Tope de abajo = ángulo 0 (se fija ANTES de subir los 10°, para medir siempre desde el tope real)
     motorElevador.reset_angle(0)
     if angulo_original is not None:

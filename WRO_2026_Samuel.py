@@ -130,7 +130,7 @@ async def logica_de_movimiento(objetivo, lado_posicion_objetivo, distancia_monta
         else:
             await seguir   # lleva los bloques de mayoría en la garra: no la abre
         if bajar_elevador_al_llegar:
-            await bajar_elevador()   # ya llegó: baja el elevador todo antes de cualquier giro
+            await bajar_elevador(-60)   # ya llegó: baja el elevador todo antes de cualquier giro
 
         if lado_posicion_objetivo==0:
             lado_posicion_actual = 1
@@ -372,7 +372,7 @@ async def agarrar_rojo(bajar_elevador_al_llegar=False):
 MONTAJE_CENTRO_MAYORIA = DISTANCIA_SENSOR_EJE   # Calibrar: mm que se monta después de detectar la línea para que el EJE quede en el centro de ella
 VEL_LINEA_MAYORIA = 250        # Calibrar: mm/s del seguir línea a -90 hasta la intersección
 AVANCE_COMER_MAYORIA = 125     # Calibrar: mm que avanza a -90 para comerse los 4 bloques de las 2 primeras filas
-DC_COMER_MAYORIA = 45          # Calibrar: potencia del retroceso de comer (baja: va empujando bloques con el elevador)
+DC_COMER_MAYORIA = 35         # Calibrar: potencia del retroceso de comer (baja: va empujando bloques con el elevador)
 
 
 async def agarrar_mayoria(color_mayoria):
@@ -519,7 +519,7 @@ async def agarrar_izquierda():
     await multitask (abrir_garra(),subir_elevador_grados(125, 100))
     await multitask(giro(-90), subir_elevador_todo())
     await avance (-90,100,40,freno=True)
-    await multitask (avance (-90,65,40),bajar_elevador())
+    await multitask (avance (-90,65,40),bajar_elevador(-60))
     await retrocede_hasta_linea(-90, max_dc=DC_RETROCESO_LINEA, min_sensores_linea=MIN_SENSORES_RETROCESO)
     await avance_preciso(AVANCE_DESDE_LINEA, vel_mm_s=VEL_AVANCE_DESDE_LINEA)
 async def agarrar_derecha():
@@ -529,7 +529,7 @@ async def agarrar_derecha():
     await giro(-90+GIRO_COMER/2)
     await multitask(giro(-90), subir_elevador_todo())
     await avance (-90,100,40,freno=True)
-    await multitask (avance (-90,65,40),bajar_elevador())
+    await multitask (avance (-90,65,40),bajar_elevador(-60))
     await retrocede_hasta_linea(-90, max_dc=DC_RETROCESO_LINEA, min_sensores_linea=MIN_SENSORES_RETROCESO)
     await avance_preciso(AVANCE_DESDE_LINEA, vel_mm_s=VEL_AVANCE_DESDE_LINEA)
 async def logica_de_comer():
@@ -696,7 +696,7 @@ async def dejar_bloques(heading,retroceso_lados=170,mayoria=False):
         reset_heading_seguro(heading)
 
     #soltarlos
-    await multitask (avance_preciso(-23, vel_mm_s=350), bajar_elevador())   # antes retrocede (heading,10,30,30,10,10)
+    await multitask (avance_preciso(-23, vel_mm_s=400), bajar_elevador())   # antes retrocede (heading,10,30,30,10,10)
     await subir_elevador_grados(57, 100)
     await motor_dc_por_grados (motorgarra,50,-70)
     await abrir_garra(-100)
@@ -721,25 +721,23 @@ async def dejar_bloques(heading,retroceso_lados=170,mayoria=False):
 # ---------------------------------------------------------
 # CÁMARA
 # ---------------------------------------------------------
-INTENTOS_CAMARA = 3                      # Calibrar: lecturas antes de usar el plan B (cada una espera hasta TIEMPO_CAMARA_MS; solo la 1ª borra)
 LECTURA_DEFECTO_IZQ = [1, 1, 2, 5, 3, 4] # Calibrar: lectura de respaldo si la cámara no lee nada
 LECTURA_DEFECTO_DER = [1, 1, 2, 3, 4, 3] # Calibrar: lectura de respaldo si la cámara no lee nada
 
 async def lectura_camara():
-    """Lee la cámara hasta INTENTOS_CAMARA veces. Devuelve True si la lectura fue completa
-    (6 + 6 valores y se vio el rojo). Si no, aplica un plan B para que las rutas no fallen:
-    - Se leyeron las 12 casillas pero no el rojo -> lado_rojo = 0 (izquierda con lógica, derecha por mayoría).
+    """Lee la cámara UNA vez, con tiempo máximo TIEMPO_LECTURA_MAX_MS (Funciones_ESP32.py; < 5 s).
+    El ESP32 junta y vota varios cuadros por su cuenta, así que no hacen falta reintentos.
+    Devuelve True si la lectura fue completa (6 + 6 valores y exactamente un rojo).
+    Si no, aplica un plan B para que las rutas no fallen:
+    - Se leyeron las 12 casillas pero no un solo rojo -> lado_rojo = 0 (izquierda con lógica, derecha por mayoría).
     - No se leyó nada -> usa LECTURA_DEFECTO_IZQ / LECTURA_DEFECTO_DER."""
     global izquierda, derecha, lado_rojo
-    for intento in range(INTENTOS_CAMARA):
-        # Solo el primer intento borra: los siguientes siguen juntando casillas sobre lo ya leído
-        izquierda, derecha, lado_rojo, color_mas, veces, empate = await leer_camara(borrar=(intento == 0))
-        # Imprime SIEMPRE lo que leyó la cámara (también si la lectura vino incompleta)
-        print("Cámara intento", intento + 1, "-> Izquierda:", izquierda, "| Derecha:", derecha,
-              "| lado_rojo:", lado_rojo, "| más repetido:", color_mas, "x", veces, "| empate:", empate)
-        if len(izquierda) == 6 and len(derecha) == 6 and lado_rojo != -1:
-            return True
-        print("Cámara: lectura incompleta, intento", intento + 1, "de", INTENTOS_CAMARA)
+    izquierda, derecha, lado_rojo, color_mas, veces, empate = await leer_camara()
+    # Imprime SIEMPRE lo que leyó la cámara (también si la lectura vino incompleta)
+    print("Cámara -> Izquierda:", izquierda, "| Derecha:", derecha,
+          "| lado_rojo:", lado_rojo, "| más repetido:", color_mas, "x", veces, "| empate:", empate)
+    if len(izquierda) == 6 and len(derecha) == 6 and lado_rojo != -1:
+        return True
 
     if len(izquierda) == 6 and len(derecha) == 6:
         lado_rojo = 0
@@ -914,7 +912,7 @@ async def Ruta_1_Lectura(): # --> RUTA EN LISTA #Se acomoda de la salida y sigue
     await retrocede(180, 150)
     await retrocede_hasta_pared(180, distancia_max=1000, dc=40)
     reset_heading_seguro(180)
-    await avance_preciso(32)
+    await avance_preciso(30,350)
     if MODO_LECTURA == "camara":
         await lectura_camara()       # Lectura REAL con la cámara (plan B si falla, ver lectura_camara)
     elif MODO_LECTURA == "aleatoria":
@@ -928,7 +926,7 @@ async def Ruta_1_Lectura(): # --> RUTA EN LISTA #Se acomoda de la salida y sigue
     reservar_mayoria()               # siempre DESPUÉS de dar los valores
 
 async def Ruta_2_Recoger_y_llevar_cemento_sin_azul():     
-    await avance(180, 225, 80)
+    await avance(180, 290, 80)
     await giro(45,freno=False)
     await multitask (giro(0),bajar_cuadro(espera=700))
     await giro(85)
@@ -940,7 +938,7 @@ async def Ruta_2_Recoger_y_llevar_cemento_sin_azul():
     await giro(0)
 
 async def Ruta_2_Recoger_y_llevar_cemento_azules():     
-    await avance(180, 225, 80)
+    await avance(180, 200, 80)
     await giro(45,freno=False)
     await multitask (giro(0),bajar_cuadro(espera=700))
     await giro(85)
@@ -953,7 +951,7 @@ async def Ruta_2_Recoger_y_llevar_cemento_azules():
 
 async def Ruta_3_recoger_ladrillos_azules(): 
     await multitask(giro(-90),abrir_paletas() )
-    await retrocede(-90, 172, 40,freno=False)
+    await retrocede(-90, 167, 40,freno=False)
     await multitask(cerrar_paletas(), retrocede(-90, 40, 40))
     await avance(-90, 50)
     await seguir_linea_hasta_interseccion("centro", target_heading=-90, vel_crucero_mm_s=400, montarse=False)
@@ -1052,7 +1050,7 @@ async def Ruta_7_llevar_bloques(amarillos=False):
     await seguir_linea_hasta_interseccion("centro", 400, montarse=True, distancia_montaje=10)
     await giro(-90)
     if amarillos:
-        await multitask (retrocede(-90, 300, 60), abrir_paletas())
+        await multitask (retrocede(-90, 290, 60), abrir_paletas())
         await multitask(cerrar_paletas(), retrocede(-90, 40, 40))
         await avance(-90, 50)
         await seguir_linea_hasta_interseccion("centro", target_heading=-90, montarse=True, distancia_montaje=DISTANCIA_MONTAJE-80,vel_crucero_mm_s=400)
@@ -1208,23 +1206,20 @@ async def prueba_motores():
 # Inicio del Run principal
 
 async def Run():
+    # # Espera a que el gyro termine de calibrar su bias inicial (NO mover el robot hasta el beep)
     voltaje = (hub.battery.voltage() / 1000.0)
     print(voltaje)
-    if float(voltaje) <= 7.9 or voltaje > 8.3:
-        await hub.speaker.beep(1000, 50) 
-    await hub.speaker.beep(1000, 50)
-    # # Espera a que el gyro termine de calibrar su bias inicial (NO mover el robot hasta el beep)
-    # espera_imu = 0
+    espera_imu = 0
     while not hub.imu.ready() and espera_imu < 3000:   # máximo 3 s de seguridad
         await wait(10)
         espera_imu += 10
     if not hub.imu.ready():
         print("ADVERTENCIA: el giroscopio no terminó de calibrar (¿se movió el robot al iniciar?)")
     hub.imu.reset_heading(0)
-    await hub.speaker.beep(1500, 50)   # beep de "giroscopio listo"
+    await hub.speaker.beep(100, 50)   # beep de "giroscopio listo"
     # await boton()
     reset_heading_seguro(0)
-    await advertencia_bateria(boton)   # antes recibía None y fallaba si la batería estaba fuera de rango
+    #await advertencia_bateria(boton)   # antes recibía None y fallaba si la batería estaba fuera de rango
     # # ---------------- RUTAS DE COMPETICIÓN (en orden) ----------------
     await Ruta_1_Lectura()
     await Ruta_2_Recoger_y_llevar_cemento_azules()
@@ -1239,7 +1234,7 @@ async def Run():
     #await Ruta_blancos()             # No se sabe si se va a usar, hay que ver si alcanza el tiempo
 
     # ---------------- PRUEBAS (descomentar una y comentar las rutas de arriba) ----------------
-    #await prueba_camara()            # Robot quieto frente al mosaico: imprime lo que manda el ESP32 cada 0.5 s (30 s)
+    await prueba_camara()            # Robot quieto frente al mosaico: imprime lo que manda el ESP32 cada 0.5 s (30 s)
     # await cerrar_paletas()
     # await bajar_elevador()
     # await subir_elevador_todo()
@@ -1252,7 +1247,7 @@ async def Run():
     #await medir_trayectos_manual()   # Mide los trayectos y los guarda en la memoria del hub
    # await medir_heading_correction(HEADING_CORRECTION)   # Mide la escala del gyro girando el robot a mano (ver Extras.py)
     #await prueba_motores()           # OJO: bucle infinito
-MODO_LECTURA = "aleatoria"      # Ruta 1: "camara" = lectura real | "aleatoria" = aleatorizar_lectura() | "manual" = la lista fija de Ruta_1
+MODO_LECTURA = "camara"      # Ruta 1: "camara" = lectura real | "aleatoria" = aleatorizar_lectura() | "manual" = la lista fija de Ruta_1
 iniciar_esp32()   # debe ir ANTES de run_task
 #race=True: el programa termina cuando Run() termina (proceso_esp32 corre para siempre)
 #run_task (Run())
